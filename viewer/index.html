@@ -403,7 +403,8 @@ renderer.setAnimationLoop(() => {
   if (fpsTime >= 1) {
     const fps = Math.round(frames / fpsTime);
     const el = document.getElementById('stat-detail');
-    el.textContent += ` · ${fps} fps`;
+    const base = el.textContent.replace(/\s*·\s*\d+ fps$/, ''); // strip any previous fps reading
+    el.textContent = `${base} · ${fps} fps`;
     frames = 0; fpsTime = 0;
   }
 });
