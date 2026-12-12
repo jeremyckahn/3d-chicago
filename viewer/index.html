@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chicago 3D — OpenStreetMap</title>
+<style>
+  :root {
+    --panel: rgba(16, 20, 24, 0.78);
+    --text: #e8eef2;
+    --muted: #9fb0ba;
+    --accent: #6db3e8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1114; }
+  canvas { display: block; }
+  .panel {
+    position: fixed; z-index: 10; color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(8px);
+    user-select: none;
+  }
+  #title { top: 14px; left: 14px; }
+  #title h1 { margin: 0 0 2px; font-size: 15px; font-weight: 650; letter-spacing: 0.2px; }
+  #title .sub { color: var(--muted); font-size: 12px; }
+  #title a { color: var(--accent); text-decoration: none; }
+  #stats { top: 14px; right: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+  #stats .big { font-size: 15px; font-weight: 600; }
+  #stats .muted { color: var(--muted); font-size: 12px; }
+  #help { bottom: 14px; left: 14px; color: var(--muted); font-size: 12px; max-width: min(540px, calc(100vw - 30px)); }
+  #help b { color: var(--text); font-weight: 600; }
+  #attribution { bottom: 14px; right: 14px; color: var(--muted); font-size: 11px; max-width: 340px; }
+  @media (max-width: 1000px) {
+    #attribution { bottom: 96px; }
+  }
+  #attribution a { color: var(--accent); text-decoration: none; }
+  #loading {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: radial-gradient(ellipse at 50% 40%, #16202a 0%, #0d1114 70%);
+    color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    transition: opacity 0.5s;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .title { font-size: 20px; font-weight: 650; }
+  #loading .sub { color: var(--muted); font-size: 13px; }
+  #bar { width: 320px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.12); overflow: hidden; }
+  #barfill { height: 100%; width: 0%; background: linear-gradient(90deg, #4a90c2, #6db3e8); border-radius: 3px; transition: width 0.2s; }
+  #flybadge {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20;
+    color: var(--text); font: 600 13px -apple-system, sans-serif; letter-spacing: 1px;
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px;
+    padding: 8px 16px; display: none;
+  }
+  #warn {
+    position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 30;
+    display: none; color: #ffd9d0; font: 12px -apple-system, sans-serif;
+    background: rgba(120, 30, 20, 0.85); border: 1px solid rgba(255,120,90,0.4);
+    border-radius: 8px; padding: 8px 14px;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="loading">
+  <div class="title">Chicago in 3D</div>
+  <div class="sub" id="loadmsg">Fetching manifest…</div>
+  <div id="bar"><div id="barfill"></div></div>
+  <div class="sub">Extruded from OpenStreetMap building footprints</div>
+</div>
+<div class="panel" id="title">
+  <h1>Chicago 3D</h1>
+  <div class="sub">buildings extruded from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener">OpenStreetMap</a> data</div>
+</div>
+<div class="panel" id="stats">
+  <div class="big" id="stat-tris">—</div>
+  <div class="muted" id="stat-detail">loading…</div>
+</div>
+<div class="panel" id="help">
+  <b>drag</b> orbit · <b>scroll</b> zoom · <b>right-drag</b> pan ·
+  <b>F</b> fly mode (<b>WASD</b> move, <b>Q/E</b> down/up, <b>Shift</b> boost, drag to look) · <b>R</b> reset view
+</div>
+<div class="panel" id="attribution">
+  © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
+  — data available under the <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Open Database License 1.0</a>.
+  Heights: OSM tags where available, estimated otherwise.
+</div>
+<div id="flybadge">FLY MODE — press F to exit</div>
+<div id="warn"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const DATA = '../dist/';
+const SKY = 0xb9d0e2;
+
+// --- projection (must match src/geo.ts) ------------------------------------
+const DEG = Math.PI / 180;
+const mPerDegLat = (lat) => {
+  const p = lat * DEG;
+  return 111132.95 - 566.05 * Math.cos(2 * p) + 1.2 * Math.cos(4 * p);
+};
+const mPerDegLon = (lat) => mPerDegLat(lat) * Math.cos(lat * DEG);
+
+// --- renderer / scene --------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 9000, 46000);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 2, 160000);
+camera.position.set(14000, 9000, 12000);
+
+const hemi = new THREE.HemisphereLight(0xe4eef5, 0x565a50, 1.05);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffe8cc, 1.9);
+sun.position.set(-9000, 14000, 7000);
+scene.add(sun);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.minDistance = 30;
+controls.maxDistance = 90000;
+
+// --- fly mode ----------------------------------------------------------------
+let flyMode = false;
+let flyYaw = 0, flyPitch = 0;
+const keys = new Set();
+let dragging = false, lastX = 0, lastY = 0;
+const flyBadge = document.getElementById('flybadge');
+
+function setFly(on) {
+  flyMode = on;
+  controls.enabled = !on;
+  flyBadge.style.display = on ? 'block' : 'none';
+  if (on) {
+    const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+    flyYaw = e.y; flyPitch = e.x;
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === 'f') setFly(!flyMode);
+  if (k === 'r') resetView();
+});
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (!flyMode) return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointerup', () => (dragging = false));
+window.addEventListener('pointermove', (e) => {
+  if (!flyMode || !dragging) return;
+  flyYaw -= (e.clientX - lastX) * 0.0032;
+  flyPitch -= (e.clientY - lastY) * 0.0032;
+  flyPitch = Math.max(-1.5, Math.min(1.5, flyPitch));
+  lastX = e.clientX; lastY = e.clientY;
+});
+
+const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
+function updateFly(dt) {
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = flyYaw;
+  camera.rotation.x = flyPitch;
+  camera.rotation.z = 0;
+  const speed = (keys.has('shift') ? 1600 : 380) * dt;
+  camera.getWorldDirection(fwd);
+  right.crossVectors(fwd, camera.up).normalize();
+  move.set(0, 0, 0);
+  if (keys.has('w')) move.add(fwd);
+  if (keys.has('s')) move.sub(fwd);
+  if (keys.has('d')) move.add(right);
+  if (keys.has('a')) move.sub(right);
+  if (keys.has('e') || keys.has(' ')) move.y += 1;
+  if (keys.has('q')) move.y -= 1;
+  if (move.lengthSq() > 0) camera.position.addScaledVector(move.normalize(), speed);
+  if (camera.position.y < 1.5) camera.position.y = 1.5;
+}
+
+// --- view presets -------------------------------------------------------------
+let downtown = new THREE.Vector3(0, 0, 0);
+function resetView() {
+  setFly(false);
+  controls.target.copy(downtown);
+  camera.position.set(downtown.x + 7500, 5200, downtown.z + 9500);
+  controls.update();
+}
+
+// --- loading ------------------------------------------------------------------
+const loader = new GLTFLoader();
+const loadmsg = document.getElementById('loadmsg');
+const barfill = document.getElementById('barfill');
+const loadingEl = document.getElementById('loading');
+
+let totalBytes = 0, loadedBytes = 0, tilesDone = 0, tilesTotal = 0;
+let loadedTriangles = 0, loadedBuildings = 0;
+
+function setProgress() {
+  const pct = totalBytes > 0 ? Math.min(100, (loadedBytes / totalBytes) * 100) : 0;
+  barfill.style.width = pct.toFixed(1) + '%';
+  loadmsg.textContent = `Loading city tiles… ${tilesDone}/${tilesTotal} tiles · ${pct.toFixed(0)}%`;
+}
+
+async function fetchBuffer(url, onChunk) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const total = Number(res.headers.get('Content-Length') || 0);
+  if (!res.body) {
+    const buf = await res.arrayBuffer();
+    onChunk?.(buf.byteLength);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onChunk?.(received, total);
+  }
+  const out = new Uint8Array(received);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out.buffer;
+}
+
+function ingest(gltfScene, tileEntry) {
+  let tris = 0;
+  gltfScene.traverse((obj) => {
+    if (!obj.isMesh) return;
+    // GLB ships without NORMAL attributes; derive flat normals from winding.
+    obj.geometry.computeVertexNormals();
+    obj.geometry.computeBoundingSphere();
+    tris += obj.geometry.attributes.position.count / 3;
+  });
+  scene.add(gltfScene);
+  loadedTriangles += tris;
+  if (tileEntry) loadedBuildings += tileEntry.buildings || 0;
+  updateStats();
+}
+
+function updateStats() {
+  document.getElementById('stat-tris').textContent =
+    (loadedTriangles / 1e6).toFixed(2) + ' M triangles';
+  document.getElementById('stat-detail').textContent =
+    `${loadedBuildings.toLocaleString()} buildings · ${tilesDone}/${tilesTotal} tiles`;
+}
+
+async function loadTile(entry, V) {
+  let tileBytes = 0;
+  const buf = await fetchBuffer(DATA + entry.file + V, (received) => {
+    loadedBytes += received - tileBytes;
+    tileBytes = received;
+    setProgress();
+  });
+  setProgress();
+  const gltf = await loader.parseAsync(buf, '');
+  ingest(gltf.scene, entry);
+  tilesDone++;
+  setProgress();
+  updateStats();
+}
+
+async function main() {
+  const manifest = await (await fetch(DATA + 'manifest.json')).json();
+  // Cache-bust: rebuilds change tile contents; never mix old and new files.
+  const V = '?v=' + encodeURIComponent(manifest.generated || String(Date.now()));
+  const { lat0, lon0 } = manifest.projection;
+  const toScene = (lon, lat) =>
+    new THREE.Vector3((lon - lon0) * mPerDegLon(lat0), 0, -(lat - lat0) * mPerDegLat(lat0));
+  downtown = toScene(-87.6359, 41.8789); // Willis Tower
+  controls.target.copy(downtown);
+
+  const tiles = manifest.tiles.slice();
+  // sort tiles by distance of their bbox center to downtown (lat/lon approximation is fine)
+  tiles.sort((a, b) => {
+    const ca = [(a.bbox[1] + a.bbox[3]) / 2, (a.bbox[0] + a.bbox[2]) / 2];
+    const cb = [(b.bbox[1] + b.bbox[3]) / 2, (b.bbox[0] + b.bbox[2]) / 2];
+    const da = (ca[0] + 87.6359) ** 2 + (ca[1] - 41.8789) ** 2;
+    const db = (cb[0] + 87.6359) ** 2 + (cb[1] - 41.8789) ** 2;
+    return da - db;
+  });
+
+  tilesTotal = tiles.length;
+  // ?tiles=N loads only the N nearest tiles (useful on low-memory machines)
+  const limit = Number(new URLSearchParams(location.search).get('tiles')) || tiles.length;
+  if (limit < tiles.length) {
+    tiles.length = Math.min(tiles.length, Math.max(1, limit));
+    tilesTotal = tiles.length;
+  }
+  totalBytes =
+    manifest.totals.bytes && limit >= manifest.tiles.length
+      ? manifest.totals.bytes
+      : tiles.reduce((s, t) => s + t.bytes, 0) + 200_000; // + ground approx
+  // loadedBuildings accumulates per-tile counts as tiles stream in.
+  setProgress();
+
+  // ground first
+  const groundBuf = await fetchBuffer(DATA + manifest.files.ground + V);
+  loadedBytes += groundBuf.byteLength;
+  const groundGltf = await loader.parseAsync(groundBuf, '');
+  ingest(groundGltf.scene, null);
+
+  // stream tiles with concurrency 3
+  let idx = 0;
+  async function worker() {
+    while (idx < tiles.length) {
+      const entry = tiles[idx++];
+      try {
+        await loadTile(entry, V);
+      } catch (err) {
+        console.error('tile failed:', entry.file, err);
+        const w = document.getElementById('warn');
+        w.style.display = 'block';
+        w.textContent = `⚠ ${entry.file} failed to load — check the console / server`;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+
+  loadingEl.classList.add('done');
+  setTimeout(() => loadingEl.remove(), 600);
+  resetView();
+}
+
+main().catch((err) => {
+  console.error(err);
+  loadmsg.textContent = 'Failed to start: ' + err.message;
+});
+
+// --- render loop ---------------------------------------------------------------
+const clock = new THREE.Clock();
+let frames = 0, fpsTime = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (flyMode) updateFly(dt);
+  else controls.update();
+  renderer.render(scene, camera);
+  frames++;
+  fpsTime += dt;
+  if (fpsTime >= 1) {
+    const fps = Math.round(frames / fpsTime);
+    const el = document.getElementById('stat-detail');
+    el.textContent += ` · ${fps} fps`;
+    frames = 0; fpsTime = 0;
+  }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

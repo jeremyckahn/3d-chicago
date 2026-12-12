@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>tile test — chicago3d</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1114; }
+  #msg { position: fixed; top: 10px; left: 10px; color: #fff; font: 13px monospace; background: rgba(0,0,0,0.6); padding: 8px 12px; border-radius: 6px; z-index: 9; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/" } }
+</script>
+</head>
+<body>
+<div id="msg">loading…</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const msg = document.getElementById('msg');
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xb9d0e2);
+scene.fog = new THREE.Fog(0xb9d0e2, 9000, 46000);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 2, 160000);
+
+scene.add(new THREE.HemisphereLight(0xe4eef5, 0x565a50, 1.05));
+const sun = new THREE.DirectionalLight(0xffe8cc, 1.9);
+sun.position.set(-9000, 14000, 7000);
+scene.add(sun);
+
+const loader = new GLTFLoader();
+let tris = 0;
+
+// Lakefront view: Navy Pier area. Load eastern tiles + the lake tile.
+const center = new THREE.Vector3(9200, 0, -6000); // ~Navy Pier
+camera.position.set(center.x - 2600, 520, center.z - 1400);
+camera.lookAt(center.x + 600, 0, center.z + 300);
+
+async function load(f) {
+  const buf = await (await fetch(f)).arrayBuffer();
+  const gltf = await loader.parseAsync(buf, '');
+  gltf.scene.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry.computeVertexNormals();
+      tris += o.geometry.attributes.position.count / 3;
+    }
+  });
+  scene.add(gltf.scene);
+  msg.textContent = `loaded ${f} — ${(tris / 1000).toFixed(0)}k tris`;
+}
+
+await load('../dist/base.glb');
+for (const t of ['r1c2', 'r2c2', 'r2c3', 'r3c2']) {
+  await load(`../dist/tiles/tile_${t}.glb`);
+}
+msg.textContent = `READY — ${(tris / 1000).toFixed(0)}k tris`;
+// debug hooks
+window.__scene = scene;
+window.__camera = camera;
+window.__THREE = THREE;
+
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

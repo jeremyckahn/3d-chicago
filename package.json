@@ -1,0 +1,26 @@
+{
+  "name": "chicago3d",
+  "version": "0.1.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "fetch": "tsx src/fetch.ts",
+    "build": "tsx src/build.ts",
+    "serve": "python3 scripts/serve.py",
+    "all": "tsx src/fetch.ts && tsx src/build.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "earcut": "^3.2.4",
+    "osmtogeojson": "^3.0.0-beta.5"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
