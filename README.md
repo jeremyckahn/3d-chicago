@@ -18,6 +18,10 @@ npm run serve   # http://localhost:8347/viewer/
 The viewer streams tiles nearest downtown first, with orbit controls and a fly mode
 (**F** toggles fly: WASD move, Q/E down/up, Shift boost, drag to look; **R** resets the view).
 
+By default it loads only the **6 tiles nearest downtown (~360 MB)** so a first visit
+doesn't pull the whole ~660 MB city — a **Load full city** button streams the rest on
+demand. Override with `?tiles=N` (any count) or `?tiles=all`.
+
 ## What you get
 
 | Path | Contents |
@@ -108,6 +112,19 @@ Tile grid size: `GRID` in `src/fetch.ts` (re-fetch required after changing).
    (see the error message in `fetch.ts` for the exact curl).
 2. Adjust `EAST_EXTENT`/bbox logic if the city isn't waterfront.
 3. `npm run fetch && npm run build`.
+
+## Deploying (Vercel)
+
+The built tiles (~630 MB) can't live in git, so deploys go through the CLI — the
+GitHub repo connection is intentionally **not** used (a git-triggered deploy would
+ship the site without `dist/`):
+
+```bash
+vercel deploy --prod --yes --archive=tgz
+```
+
+`vercel.json` no-ops the build/install steps and serves the repo root, so
+`/viewer/` and `/dist/` resolve as-is; `/` redirects to `/viewer/`.
 
 ## Data & license
 

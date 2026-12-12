@@ -1,0 +1,8 @@
+{
+  "buildCommand": "true",
+  "installCommand": "true",
+  "outputDirectory": ".",
+  "redirects": [
+    { "source": "/", "destination": "/viewer/", "permanent": false }
+  ]
+}

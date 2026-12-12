@@ -1,0 +1,6 @@
+# Vercel deployment: ship the viewer + generated GLB tiles only.
+# The OSM raw downloads (data/, ~1 GB) and deps are regenerable — never uploaded.
+node_modules
+data
+*.log
+.DS_Store

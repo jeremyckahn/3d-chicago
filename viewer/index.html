@@ -59,6 +59,12 @@
     background: rgba(120, 30, 20, 0.85); border: 1px solid rgba(255,120,90,0.4);
     border-radius: 8px; padding: 8px 14px;
   }
+  #loadmore button {
+    font: 600 12px -apple-system, sans-serif; color: #0d1114;
+    background: var(--accent); border: 0; border-radius: 6px;
+    padding: 6px 10px; cursor: pointer;
+  }
+  #loadmore button:hover { filter: brightness(1.12); }
 </style>
 <script type="importmap">
 {
@@ -83,6 +89,9 @@
 <div class="panel" id="stats">
   <div class="big" id="stat-tris">—</div>
   <div class="muted" id="stat-detail">loading…</div>
+  <div id="loadmore" style="display:none; margin-top:8px">
+    <button id="loadmore-btn">Load full city</button>
+  </div>
 </div>
 <div class="panel" id="help">
   <b>drag</b> orbit · <b>scroll</b> zoom · <b>right-drag</b> pan ·
@@ -304,31 +313,40 @@ async function main() {
     return da - db;
   });
 
-  tilesTotal = tiles.length;
-  // ?tiles=N loads only the N nearest tiles (useful on low-memory machines)
-  const limit = Number(new URLSearchParams(location.search).get('tiles')) || tiles.length;
-  if (limit < tiles.length) {
-    tiles.length = Math.min(tiles.length, Math.max(1, limit));
-    tilesTotal = tiles.length;
-  }
-  totalBytes =
-    manifest.totals.bytes && limit >= manifest.tiles.length
-      ? manifest.totals.bytes
-      : tiles.reduce((s, t) => s + t.bytes, 0) + 200_000; // + ground approx
-  // loadedBuildings accumulates per-tile counts as tiles stream in.
+  // Default: load only the tiles nearest downtown so a first visit doesn't
+  // pull the whole ~660 MB city. Override with ?tiles=N or ?tiles=all;
+  // a "Load full city" button streams the rest on demand.
+  const DEFAULT_TILES = 6;
+  const allTiles = tiles; // sorted nearest-first above
+  const param = new URLSearchParams(location.search).get('tiles');
+  let limit;
+  if (param === 'all') limit = allTiles.length;
+  else if (param && Number(param) >= 1) limit = Math.min(allTiles.length, Math.floor(Number(param)));
+  else limit = Math.min(allTiles.length, DEFAULT_TILES);
+  let loadList = allTiles.slice(0, limit);
+  tilesTotal = allTiles.length;
+  let groundBytes = 0;
+  const recomputeTotal = () => {
+    totalBytes = loadList.reduce((s, t) => s + t.bytes, 0) + groundBytes;
+  };
   setProgress();
 
   // ground first
   const groundBuf = await fetchBuffer(DATA + manifest.files.ground + V);
+  groundBytes = groundBuf.byteLength;
   loadedBytes += groundBuf.byteLength;
+  recomputeTotal();
   const groundGltf = await loader.parseAsync(groundBuf, '');
   ingest(groundGltf.scene, null);
 
-  // stream tiles with concurrency 3
+  // stream tiles with concurrency 3; loadList can be extended at runtime
+  // ("Load full city" button) — running workers pick up new entries.
   let idx = 0;
+  let active = 0;
+  const waits = [];
   async function worker() {
-    while (idx < tiles.length) {
-      const entry = tiles[idx++];
+    while (idx < loadList.length) {
+      const entry = loadList[idx++];
       try {
         await loadTile(entry, V);
       } catch (err) {
@@ -339,7 +357,28 @@ async function main() {
       }
     }
   }
-  await Promise.all([worker(), worker(), worker()]);
+  function pump() {
+    while (active < 3 && idx < loadList.length) {
+      active++;
+      waits.push(worker().finally(() => { active--; }));
+    }
+  }
+  const loadMore = document.getElementById('loadmore');
+  if (loadList.length < allTiles.length) {
+    const restMB = Math.round(allTiles.slice(limit).reduce((s, t) => s + t.bytes, 0) / 1e6);
+    const btn = document.getElementById('loadmore-btn');
+    btn.textContent = `Load full city (+${restMB} MB)`;
+    loadMore.style.display = 'block';
+    btn.addEventListener('click', () => {
+      loadMore.style.display = 'none';
+      loadList = allTiles.slice();
+      recomputeTotal();
+      pump();
+      updateStats();
+    });
+  }
+  pump();
+  await Promise.all(waits);
 
   loadingEl.classList.add('done');
   setTimeout(() => loadingEl.remove(), 600);
